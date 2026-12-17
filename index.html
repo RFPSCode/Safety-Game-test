@@ -714,127 +714,219 @@ function makeAngel(){
     c.legs=null;};
   c.legs=null;return c;}
 
+function upgradeMascot(target,gltfScene,kind){
+  const isA=kind==='angel';
+  const olColor=isA?0x3e2216:0x220e30;
+  const ol=new THREE.MeshBasicMaterial({color:olColor,side:THREE.BackSide});
+  ol.onBeforeCompile=sh=>{sh.vertexShader=sh.vertexShader.replace('#include <begin_vertex>','vec3 transformed = position + normal * 0.0140;');};
+  ol.customProgramCacheKey=()=>'olMascot_'+kind;
+  const nd={},meshes=[];
+  const DS_RE=/^(Dress|Capelet|Cloak|CloakHemTrim|DressGoldHem|CapeletGold|Hood)/;
+  const NO_OL_RE=/^(Nose|BowKnot|NeckScarf|WandPommel|TriPommel)$/;
+  gltfScene.traverse(o=>{if(o.name)nd[o.name]=o;if(o.isMesh)meshes.push(o);});
+  for(const o of meshes){
+    const mat=o.material;const mname=(mat&&mat.name)||'';
+    if(/^Decal_/.test(mname)){
+      o.material=new THREE.MeshBasicMaterial({map:mat.map,transparent:true,alphaTest:0.04,depthWrite:false,side:THREE.FrontSide,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-4,toneMapped:false});
+      o.renderOrder=2;o.castShadow=false;
+    }else if(o.name==='Halo'||o.name==='WandStar'){
+      o.material=toon('#ffe055',{unlit:true,glow:true});
+      o.castShadow=false;
+      o.add(new THREE.Mesh(o.geometry,ol));
+    }else{
+      const hasVC=!!(o.geometry&&o.geometry.attributes&&o.geometry.attributes.color);
+      const col=hasVC?0xffffff:(mat&&mat.color?mat.color.getHex():0xffffff);
+      const side=DS_RE.test(o.name)?THREE.DoubleSide:THREE.FrontSide;
+      const tm=new THREE.MeshToonMaterial({color:col,map:(mat&&mat.map)||null,gradientMap:GRAD,vertexColors:hasVC,side});
+      if(!hasVC){tm.emissive.setHex(col);tm.emissiveIntensity=isA?0.26:0.14;}
+      tm.toneMapped=false;
+      tm.onBeforeCompile=sh=>{sh.fragmentShader=sh.fragmentShader.replace('#include <dithering_fragment>','#include <dithering_fragment>\n{float rim=pow(1.0-clamp(dot(normalize(vViewPosition),normal),0.0,1.0),2.6);gl_FragColor.rgb+=rim*0.30*vec3(1.0,0.96,0.9);}');};
+      tm.customProgramCacheKey=()=>'toonRim_v3';
+      o.material=tm;o.castShadow=true;
+      if(!NO_OL_RE.test(o.name))o.add(new THREE.Mesh(o.geometry,ol));
+    }
+  }
+  while(target.root.children.length)target.root.remove(target.root.children[0]);
+  const body=new THREE.Group();target.root.add(body);body.add(gltfScene);target.body=body;
+  target.head=nd.Head||body;target.starTip=nd.StarTip||null;target.halo=nd.Halo||null;
+  target.headY=isA?0.84:0.48;
+  target.pose='idle';target.mood=isA?'joy':'';target.talk=false;
+  const eyesOpen=nd.EyesOpen,eyesBlink=nd.EyesBlink,eyesHappy=nd.EyesHappy,eyesSad=nd.EyesSad,eyesHurt=nd.EyesHurt;
+  const mouths=[nd.Mouth0,nd.Mouth1,nd.Mouth2],mSad=nd.MouthSad,mHurt=nd.MouthHurt;
+  const setEye=which=>{[eyesOpen,eyesBlink,eyesHappy,eyesSad,eyesHurt].forEach(e=>{if(e)e.visible=(e===which);});};
+  const setMouth=which=>{[...mouths,mSad,mHurt].forEach(m=>{if(m)m.visible=(m===which);});};
+  setEye(eyesOpen);setMouth(mouths[0]);
+  let hg=null,sparks=[];
+  if(isA){
+    if(nd.Halo){hg=new THREE.Sprite(new THREE.SpriteMaterial({map:softTex,color:0xffe680,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,opacity:0.55}));hg.scale.set(0.65,0.32,1);nd.Halo.add(hg);}
+    if(nd.StarTip){const sg=new THREE.Sprite(new THREE.SpriteMaterial({map:softTex,color:0xfff2a0,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,opacity:0.85}));sg.scale.setScalar(0.28);nd.StarTip.add(sg);}
+    for(let i=0;i<8;i++){const m=add(body,starGeo(0.025),'#fff1a8',[0,0,0],[0,0,0],1,{unlit:true,glow:true,ol:false});sparks.push(m);}
+  }else{
+    for(let i=0;i<8;i++){const s=new THREE.Sprite(new THREE.SpriteMaterial({map:softTex,color:i%2?0xb07cff:0xff7ab8,transparent:true,depthWrite:false,opacity:0.55,blending:THREE.AdditiveBlending}));s.userData.ph=i/8;body.add(s);sparks.push(s);}
+  }
+  let mIdx=0;
+  target.mouthFrame=n=>{mIdx=n;const hurt=isA?(target.mood==='sad'||target.mood==='hurt'):(target.hit||target.fly);
+    if(isA&&hurt&&n<=0){setMouth(mSad||mouths[0]);return;}
+    if(!isA&&hurt){setMouth(mHurt||mouths[1]);return;}
+    const idx=n<=0?0:n<4?1:2;setMouth(mouths[idx]);};
+  target.update=dt=>{target.t+=dt;const t=target.t;
+    const hurt=isA?(target.mood==='sad'||target.mood==='hurt'):(target.hit||target.fly);
+    if(isA){
+      const point=target.pose==='point';
+      body.position.y=Math.sin(t*2.1)*0.045;
+      body.rotation.z=Math.sin(t*1.5)*0.04;
+      if(nd.Halo){nd.Halo.rotation.y=t*0.85;}
+      if(hg)hg.material.opacity=0.45+Math.sin(t*3)*0.14;
+      if(nd.WandStar)nd.WandStar.rotation.y=t*2.0;
+      if(nd.Wing_L)nd.Wing_L.rotation.y=0.14+Math.sin(t*5.2)*0.20;
+      if(nd.Wing_R)nd.Wing_R.rotation.y=-(0.14+Math.sin(t*5.2)*0.20);
+      if(nd.TwinTail_L)nd.TwinTail_L.rotation.z=Math.sin(t*2.3)*0.06;
+      if(nd.TwinTail_R)nd.TwinTail_R.rotation.z=-Math.sin(t*2.3)*0.06;
+      if(nd.Arm_L)nd.Arm_L.rotation.z=0.12+Math.sin(t*2.1)*0.06;
+      if(nd.Arm_R){const rx=point?-1.05:(-0.15+Math.sin(t*2.1)*0.05),rz=point?-0.35:-0.12;nd.Arm_R.rotation.x+=(rx-nd.Arm_R.rotation.x)*Math.min(1,dt*10);nd.Arm_R.rotation.z+=(rz-nd.Arm_R.rotation.z)*Math.min(1,dt*10);}
+      sparks.forEach((s,i)=>{const a=t*1.2+i*PI/4;s.position.set(Math.cos(a)*0.48,0.55+Math.sin(t*2+i)*0.28,Math.sin(a)*0.3);s.rotation.z=t*2;});
+      const joy=target.mood==='joy',bl=(t%4)<0.11;
+      setEye(hurt&&eyesSad?eyesSad:(bl&&eyesBlink?eyesBlink:(joy&&eyesHappy?eyesHappy:eyesOpen)));
+    }else{
+      body.position.y=Math.sin(t*2.4)*0.04;body.rotation.z=Math.sin(t*1.7)*0.06;
+      if(nd.Wing_L)nd.Wing_L.rotation.y=-(0.32+Math.sin(t*9)*0.38);
+      if(nd.Wing_R)nd.Wing_R.rotation.y=0.32+Math.sin(t*9)*0.38;
+      if(nd.Arm_L)nd.Arm_L.rotation.z=0.12+Math.sin(t*2.6)*0.08;
+      if(nd.Arm_R)nd.Arm_R.rotation.z=-(0.10+Math.sin(t*2.6+1)*0.06);
+      if(nd.Leg_L)nd.Leg_L.rotation.x=Math.sin(t*3)*0.20;
+      if(nd.Leg_R)nd.Leg_R.rotation.x=Math.sin(t*3+PI)*0.20;
+      if(nd.Tail)nd.Tail.rotation.y=Math.sin(t*3.2)*0.22;
+      sparks.forEach(s=>{const ph=(s.userData.ph+t*0.3)%1;const a=s.userData.ph*PI*2+t*0.4;s.position.set(Math.cos(a)*0.34,-0.12+ph*0.72,Math.sin(a)*0.20);s.scale.setScalar(0.05+0.05*Math.sin(ph*PI));s.material.opacity=0.65*Math.sin(ph*PI);});
+      const bl=(t%4)<0.11;
+      setEye(hurt&&eyesHurt?eyesHurt:(bl&&eyesBlink?eyesBlink:eyesOpen));
+      if(target.laugh){body.position.y=Math.abs(Math.sin(t*13))*0.07;if(nd.Head)nd.Head.rotation.x=-0.22;body.rotation.z=Math.sin(t*6.5)*0.11;}
+      else if(nd.Head)nd.Head.rotation.x=0;
+    }
+    if(target.talk)target.mouthFrame(target.lipV!=null?Math.round(target.lipV*9):Math.round(Math.abs(Math.sin(t*14))*7+Math.abs(Math.sin(t*3.7))*2));
+    else target.mouthFrame(target.laugh?6:(isA?0:(hurt?4:0)));
+  };
+}
+
 /* ---------- 2D dialogue portraits (hand-drawn SVG, animated mouth + blink) ---------- */
 const PORTRAIT=(()=>{
-  const OL='#2a1640';
-  // shared defs per portrait id (gradients must have unique ids per instance)
+  const OL='#220e30';
   function devil(id,ex){
     const hurt=ex==='hurt',laugh=ex==='laugh';
     const eyeOpen=hurt
-      ? `<g stroke="${OL}" stroke-width="4" stroke-linecap="round" fill="none"><path d="M64 104 l16 8 l-16 8"/><path d="M136 104 l-16 8 l16 8"/></g>`
-      : [-1,1].map(s=>{const cx=100+s*27;return `
-        <g transform="translate(${cx} 108) scale(${s} 1)">
-          <path d="M-17 2 C-17 -14 -6 -21 3 -21 C13 -21 19 -12 18 -1 C17 12 8 19 -1 19 C-11 19 -17 12 -17 2Z" fill="#fff" stroke="${OL}" stroke-width="3"/>
-          <ellipse cx="2" cy="1" rx="12" ry="15" fill="url(#${id}iris)"/>
-          <ellipse cx="2" cy="2" rx="3.4" ry="10" fill="#2a0d1c"/>
-          <circle cx="7" cy="-7" r="4.6" fill="#fff"/><circle cx="-3" cy="8" r="2.2" fill="#fff" opacity=".9"/>
-          <path d="M-19 -6 C-12 -22 10 -27 21 -12" fill="none" stroke="${OL}" stroke-width="5" stroke-linecap="round"/>
-          <path d="M18 -12 l8 -5" stroke="${OL}" stroke-width="4" stroke-linecap="round"/>
+      ? `<g stroke="${OL}" stroke-width="5.5" stroke-linecap="round" fill="none"><path d="M62 104 l18 10 l-18 10"/><path d="M138 104 l-18 10 l18 10"/></g>`
+      : [-1,1].map(s=>{const cx=100+s*26;return `
+        <g transform="translate(${cx} 112) scale(${s} 1)">
+          <ellipse cx="0" cy="0" rx="15" ry="17" fill="#fff" stroke="${OL}" stroke-width="3.5"/>
+          <ellipse cx="-2" cy="1" rx="11" ry="13" fill="url(#${id}iris)" stroke="${OL}" stroke-width="2.5"/>
+          <ellipse cx="-2" cy="2" rx="4.5" ry="6.5" fill="#260c18"/>
+          <circle cx="4" cy="-6" r="4.5" fill="#fff"/><circle cx="-6" cy="6" r="2.2" fill="#fff"/>
+          <path d="M-16 -6 C-10 -20 10 -22 17 -8" fill="none" stroke="${OL}" stroke-width="5" stroke-linecap="round"/>
         </g>`;}).join('');
-    const eyeShut=`<g stroke="${OL}" stroke-width="4.5" stroke-linecap="round" fill="none"><path d="M57 110 q16 9 32 0"/><path d="M111 110 q16 9 32 0"/></g>`;
+    const eyeShut=`<g stroke="${OL}" stroke-width="5" stroke-linecap="round" fill="none"><path d="M58 114 q16 9 32 0"/><path d="M110 114 q16 9 32 0"/></g>`;
     const brows=hurt
-      ? `<g stroke="${OL}" stroke-width="5" stroke-linecap="round"><path d="M60 86 l20 -6"/><path d="M140 86 l-20 -6"/></g>`
-      : `<g stroke="${OL}" stroke-width="5.5" stroke-linecap="round"><path d="M58 80 l24 9"/><path d="M142 80 l-24 9"/></g>`;
+      ? `<g stroke="${OL}" stroke-width="5.5" stroke-linecap="round"><path d="M58 88 l22 -7"/><path d="M142 88 l-22 -7"/></g>`
+      : `<g stroke="${OL}" stroke-width="6.5" stroke-linecap="round"><path d="M58 84 l26 10"/><path d="M142 84 l-26 10"/></g>`;
     const m0=laugh
-      ? `<path d="M84 136 q16 18 32 0 q-16 6 -32 0Z" fill="#7a1033" stroke="${OL}" stroke-width="3" stroke-linejoin="round"/><path d="M90 137 l4 7 l3 -6" fill="#fff"/>`
-      : hurt ? `<path d="M88 142 q12 -8 24 0" fill="none" stroke="${OL}" stroke-width="4" stroke-linecap="round"/>`
-      : `<path d="M82 135 q10 9 18 2 q8 7 18 -2" fill="none" stroke="${OL}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><path d="M104 137 l3 8 l3 -7Z" fill="#fff" stroke="${OL}" stroke-width="2" stroke-linejoin="round"/>`;
-    const m1=`<path d="M85 134 q15 4 30 0 q-3 14 -15 14 q-12 0 -15 -14Z" fill="#7a1033" stroke="${OL}" stroke-width="3" stroke-linejoin="round"/><path d="M93 143 q7 -5 14 0 q-7 5 -14 0Z" fill="#ff7a9a"/><path d="M106 135 l3 6 l3 -6Z" fill="#fff"/>`;
-    const m2=`<path d="M82 132 q18 5 36 0 q-2 24 -18 24 q-16 0 -18 -24Z" fill="#7a1033" stroke="${OL}" stroke-width="3" stroke-linejoin="round"/><path d="M90 149 q10 -8 20 0 q-10 7 -20 0Z" fill="#ff7a9a"/><path d="M86 133 l3 7 l3 -6Z" fill="#fff"/><path d="M108 133 l3 7 l3 -7Z" fill="#fff"/>`;
+      ? `<path d="M74 138 q26 24 52 0 q-26 4 -52 0Z" fill="#7a1030" stroke="${OL}" stroke-width="3.5" stroke-linejoin="round"/><path d="M78 139 q22 6 44 0 l-3 6 q-19 4 -38 0Z" fill="#fff"/>`
+      : hurt ? `<path d="M84 146 q8 -7 16 0 q8 7 16 0" fill="none" stroke="${OL}" stroke-width="4.5" stroke-linecap="round"/>`
+      : `<path d="M76 138 C86 162 114 162 124 138 Z" fill="#fff" stroke="${OL}" stroke-width="3.5" stroke-linejoin="round"/><path d="M82 138 l4 10 l4 -10 M110 138 l4 10 l4 -10" fill="#fff" stroke="${OL}" stroke-width="2" stroke-linejoin="round"/>`;
+    const m1=`<path d="M78 136 q22 4 44 0 q-4 19 -22 19 q-18 0 -22 -19Z" fill="#7a1030" stroke="${OL}" stroke-width="3.5" stroke-linejoin="round"/><path d="M90 148 q10 -6 20 0 q-10 6 -20 0Z" fill="#ff7696"/><path d="M84 137 l4 8 l4 -8 M108 137 l4 8 l4 -8" fill="#fff"/>`;
+    const m2=`<path d="M75 133 q25 5 50 0 q-3 28 -25 28 q-22 0 -25 -28Z" fill="#7a1030" stroke="${OL}" stroke-width="3.5" stroke-linejoin="round"/><path d="M87 152 q13 -9 26 0 q-13 8 -26 0Z" fill="#ff7696"/><path d="M81 134 l4 9 l4 -9 M111 134 l4 9 l4 -9" fill="#fff"/>`;
     return `<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
 <defs>
- <radialGradient id="${id}bg" cx="50%" cy="38%" r="70%"><stop offset="0" stop-color="#8a4fc4"/><stop offset=".6" stop-color="#4a2378"/><stop offset="1" stop-color="#22103c"/></radialGradient>
- <radialGradient id="${id}skin" cx="40%" cy="32%" r="75%"><stop offset="0" stop-color="#c49af0"/><stop offset=".55" stop-color="#9a68d8"/><stop offset="1" stop-color="#6e3fb2"/></radialGradient>
- <linearGradient id="${id}horn" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#ffe08a"/><stop offset=".6" stop-color="#ffab3d"/><stop offset="1" stop-color="#ff5a3c"/></linearGradient>
- <radialGradient id="${id}iris" cx="50%" cy="65%" r="70%"><stop offset="0" stop-color="#fff27a"/><stop offset=".55" stop-color="#ffb21f"/><stop offset="1" stop-color="#e2461b"/></radialGradient>
- <linearGradient id="${id}wing" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5b2d92"/><stop offset="1" stop-color="#3a1866"/></linearGradient>
- <linearGradient id="${id}body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8d5bcf"/><stop offset="1" stop-color="#5d3398"/></linearGradient>
+ <radialGradient id="${id}bg" cx="50%" cy="38%" r="72%"><stop offset="0" stop-color="#8a4ec4"/><stop offset=".6" stop-color="#45216e"/><stop offset="1" stop-color="#200d38"/></radialGradient>
+ <radialGradient id="${id}skin" cx="44%" cy="36%" r="72%"><stop offset="0" stop-color="#f2525c"/><stop offset=".65" stop-color="#de3541"/><stop offset="1" stop-color="#b41e2c"/></radialGradient>
+ <linearGradient id="${id}hood" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#684196"/><stop offset="1" stop-color="#3c225c"/></linearGradient>
+ <linearGradient id="${id}horn" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#ff8a22"/><stop offset=".55" stop-color="#ffc236"/><stop offset="1" stop-color="#fff07a"/></linearGradient>
+ <radialGradient id="${id}iris" cx="50%" cy="68%" r="72%"><stop offset="0" stop-color="#fff27a"/><stop offset=".55" stop-color="#ffb822"/><stop offset="1" stop-color="#a8480c"/></radialGradient>
 </defs>
 <circle cx="100" cy="100" r="100" fill="url(#${id}bg)"/>
-<g fill="#fff" opacity=".55"><path d="M30 46 l2 6 l6 2 l-6 2 l-2 6 l-2 -6 l-6 -2 l6 -2Z"/><path d="M170 38 l1.5 4.5 l4.5 1.5 l-4.5 1.5 l-1.5 4.5 l-1.5 -4.5 l-4.5 -1.5 l4.5 -1.5Z"/><circle cx="160" cy="70" r="2"/><circle cx="44" cy="150" r="1.6"/></g>
-<!-- wings -->
+<g fill="#fff" opacity=".5"><path d="M28 48 l2 6 l6 2 l-6 2 l-2 6 l-2 -6 l-6 -2 l6 -2Z"/><path d="M170 40 l1.5 4.5 l4.5 1.5 l-4.5 1.5 l-1.5 4.5 l-1.5 -4.5 l-4.5 -1.5 l4.5 -1.5Z"/></g>
+<!-- jagged bat wings -->
 ${[-1,1].map(s=>`<g transform="translate(100 0) scale(${s} 1) translate(-100 0)">
-  <path d="M58 150 C34 128 12 120 -2 128 C8 132 12 140 10 148 C20 142 30 146 32 156 C40 150 50 152 54 162Z" fill="url(#${id}wing)" stroke="${OL}" stroke-width="3" stroke-linejoin="round"/>
-  <path d="M56 152 C40 138 24 132 12 134 M54 156 C44 148 36 146 28 148" stroke="#7a48b8" stroke-width="2" fill="none"/></g>`).join('')}
-<!-- body -->
-<path d="M52 200 C54 168 72 152 100 152 C128 152 146 168 148 200Z" fill="url(#${id}body)" stroke="${OL}" stroke-width="3.5"/>
-<path d="M78 200 C80 182 88 172 100 172 C112 172 120 182 122 200Z" fill="#c9a6f2" opacity=".85"/>
-<path d="M86 156 l14 10 l14 -10 l-4 12 l-10 4 l-10 -4Z" fill="#e8344f" stroke="${OL}" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M56 164 L10 130 L6 156 L22 150 L24 170 L38 158 L46 172 Z" fill="#744aa6" stroke="${OL}" stroke-width="3.5" stroke-linejoin="round"/>
+  <path d="M56 162 L14 134" stroke="${OL}" stroke-width="2.5"/></g>`).join('')}
+<!-- purple cloak with crimson trim -->
+<path d="M46 200 C50 166 68 152 100 152 C132 152 150 166 154 200Z" fill="#4f3174" stroke="${OL}" stroke-width="4"/>
+<path d="M84 154 L74 200 L126 200 L116 154 Z" fill="#2d1947" stroke="${OL}" stroke-width="3"/>
+<path d="M80 154 L70 200 M120 154 L130 200" stroke="#e0364b" stroke-width="6" stroke-linecap="round"/>
 <!-- tail -->
-<path d="M150 196 C172 186 176 168 166 158" fill="none" stroke="${OL}" stroke-width="9" stroke-linecap="round"/><path d="M150 196 C172 186 176 168 166 158" fill="none" stroke="#7d4cc0" stroke-width="4.5" stroke-linecap="round"/>
-<path d="M0 -16 C7 -7 13 -2 9 5 C6 9 2 7 0 3 C-2 7 -6 9 -9 5 C-13 -2 -7 -7 0 -16Z M-2 4 L-4 12 L4 12 L2 4Z" transform="translate(166 152) rotate(-25)" fill="#e8344f" stroke="${OL}" stroke-width="3" stroke-linejoin="round"/>
-<!-- horns -->
-${[-1,1].map(s=>`<g transform="translate(100 0) scale(${s} 1) translate(-100 0)"><path d="M62 62 C52 44 54 24 70 12 C68 28 76 40 86 50Z" fill="url(#${id}horn)" stroke="${OL}" stroke-width="3.5" stroke-linejoin="round"/><path d="M66 50 C62 40 63 30 68 22" stroke="#fff" stroke-width="3" opacity=".6" fill="none" stroke-linecap="round"/></g>`).join('')}
-<!-- ears -->
-${[-1,1].map(s=>`<g transform="translate(100 0) scale(${s} 1) translate(-100 0)"><path d="M44 104 C28 98 18 86 14 74 C30 78 42 84 50 92Z" fill="url(#${id}skin)" stroke="${OL}" stroke-width="3.5" stroke-linejoin="round"/><path d="M42 98 C32 92 26 86 23 80" stroke="#b46bd6" stroke-width="3" fill="none" stroke-linecap="round"/></g>`).join('')}
-<!-- head -->
-<path d="M100 44 C140 44 160 74 158 108 C156 140 132 160 100 160 C68 160 44 140 42 108 C40 74 60 44 100 44Z" fill="url(#${id}skin)" stroke="${OL}" stroke-width="4"/>
-<path d="M92 46 C88 34 96 26 106 28 C100 32 100 38 104 44" fill="#9a68d8" stroke="${OL}" stroke-width="3" stroke-linejoin="round"/>
-<ellipse cx="78" cy="66" rx="16" ry="8" fill="#fff" opacity=".28" transform="rotate(-25 78 66)"/>
-<ellipse cx="62" cy="130" rx="12" ry="7" fill="#ff7ab8" opacity=".55"/><ellipse cx="138" cy="130" rx="12" ry="7" fill="#ff7ab8" opacity=".55"/>
+<path d="M150 194 C172 184 178 164 166 154" fill="none" stroke="${OL}" stroke-width="9" stroke-linecap="round"/><path d="M150 194 C172 184 178 164 166 154" fill="none" stroke="#684196" stroke-width="4.5" stroke-linecap="round"/>
+<path d="M0 -14 L10 2 L4 5 L0 0 L-4 5 L-10 2 Z" transform="translate(166 148) rotate(-20)" fill="#e0364b" stroke="${OL}" stroke-width="3" stroke-linejoin="round"/>
+<!-- pointy crimson ears sticking out of hood -->
+${[-1,1].map(s=>`<g transform="translate(100 0) scale(${s} 1) translate(-100 0)"><path d="M42 108 L18 96 L32 120 Z" fill="url(#${id}skin)" stroke="${OL}" stroke-width="3.5" stroke-linejoin="round"/></g>`).join('')}
+<!-- hood back & crimson framing rim -->
+<path d="M100 34 C144 34 166 68 164 114 C162 146 140 164 100 164 C60 164 38 146 36 114 C34 68 56 34 100 34Z" fill="url(#${id}hood)" stroke="${OL}" stroke-width="4.5"/>
+<path d="M100 46 C136 46 154 74 152 110 C150 142 128 160 100 160 C72 160 50 142 48 110 C46 74 64 46 100 46Z" fill="none" stroke="#e0364b" stroke-width="9"/>
+<!-- horns poking through hood -->
+${[-1,1].map(s=>`<g transform="translate(100 0) scale(${s} 1) translate(-100 0)"><path d="M58 54 C48 34 52 14 70 6 C66 24 72 38 82 48Z" fill="url(#${id}horn)" stroke="${OL}" stroke-width="3.5" stroke-linejoin="round"/></g>`).join('')}
+<!-- crimson imp face & dark widow peak -->
+<path d="M100 50 C133 50 148 76 146 110 C144 139 124 156 100 156 C76 156 56 139 54 110 C52 76 67 50 100 50Z" fill="url(#${id}skin)" stroke="${OL}" stroke-width="3.5"/>
+<path d="M74 58 L100 72 L126 58 C114 48 86 48 74 58Z" fill="#261238" stroke="${OL}" stroke-width="2.5" stroke-linejoin="round"/>
+<ellipse cx="100" cy="123" rx="6.5" ry="5" fill="#b81e2c" stroke="${OL}" stroke-width="2"/>
+<ellipse cx="64" cy="128" rx="9" ry="5" fill="#ff7a98" opacity=".45"/><ellipse cx="136" cy="128" rx="9" ry="5" fill="#ff7a98" opacity=".45"/>
 ${brows}
 <g class="pe">${eyeOpen}</g><g class="pc" style="display:none">${eyeShut}</g>
 <g class="m0">${m0}</g><g class="m1" style="display:none">${m1}</g><g class="m2" style="display:none">${m2}</g>
-${hurt?`<g fill="#7fd6ff" stroke="#3a7fb8" stroke-width="1.5"><path d="M152 70 q6 10 0 14 q-6 -4 0 -14Z"/><path d="M48 76 q5 8 0 11 q-5 -3 0 -11Z"/></g>`:''}
+${hurt?`<g fill="#7fd6ff" stroke="#3a7fb8" stroke-width="1.5"><path d="M150 74 q6 10 0 14 q-6 -4 0 -14Z"/></g>`:''}
 </svg>`;}
 
   function angel(id,ex){
     const sad=ex==='sad',happy=ex==='happy';
-    const IN='#5a3a1a';
+    const IN='#442416';
     const eyeOpen=sad
-      ? [-1,1].map(s=>{const cx=100+s*26;return `<g transform="translate(${cx} 116) scale(${s} 1)"><path d="M-14 -2 q14 10 28 -4" fill="none" stroke="${IN}" stroke-width="4" stroke-linecap="round"/><path d="M-2 6 q-4 10 0 14 q4 -4 0 -14Z" fill="#8fd8ff" stroke="#4a9ad0" stroke-width="1.2"/></g>`;}).join('')
+      ? [-1,1].map(s=>{const cx=100+s*25;return `<g transform="translate(${cx} 116) scale(${s} 1)"><path d="M-14 -2 q14 10 28 -4" fill="none" stroke="${IN}" stroke-width="4.5" stroke-linecap="round"/><path d="M-2 6 q-4 10 0 14 q4 -4 0 -14Z" fill="#8fd8ff" stroke="#4a9ad0" stroke-width="1.2"/></g>`;}).join('')
       : happy
-      ? `<g stroke="${IN}" stroke-width="4.5" stroke-linecap="round" fill="none"><path d="M60 118 q14 -14 28 0"/><path d="M112 118 q14 -14 28 0"/></g>`
-      : [-1,1].map(s=>{const cx=100+s*26;return `
+      ? `<g stroke="${IN}" stroke-width="5" stroke-linecap="round" fill="none"><path d="M59 118 q14 -14 28 0"/><path d="M113 118 q14 -14 28 0"/></g>`
+      : [-1,1].map(s=>{const cx=100+s*25;return `
         <g transform="translate(${cx} 114) scale(${s} 1)">
-          <ellipse cx="0" cy="2" rx="14" ry="18" fill="#fff" stroke="${IN}" stroke-width="2.5"/>
-          <ellipse cx="1" cy="4" rx="12" ry="15.5" fill="url(#${id}iris)"/>
-          <ellipse cx="1" cy="6" rx="6" ry="8" fill="#1d2f6b"/>
-          <circle cx="6" cy="-4" r="5.2" fill="#fff"/><circle cx="-4" cy="11" r="2.6" fill="#fff"/><circle cx="7" cy="12" r="1.4" fill="#fff"/>
-          <path d="M-16 -8 C-10 -20 10 -22 17 -10" fill="none" stroke="${IN}" stroke-width="5" stroke-linecap="round"/>
-          <path d="M15 -11 l7 -4 M17 -6 l7 -1" stroke="${IN}" stroke-width="3" stroke-linecap="round"/>
+          <ellipse cx="0" cy="2" rx="14" ry="17.5" fill="#fff" stroke="${IN}" stroke-width="3"/>
+          <ellipse cx="1" cy="4" rx="12" ry="15" fill="url(#${id}iris)" stroke="#1e3882" stroke-width="1.5"/>
+          <ellipse cx="1" cy="5" rx="6.2" ry="8" fill="#182a6c"/>
+          <path d="M1 -4 L3.5 2 L9.5 4.5 L3.5 7 L1 13 L-1.5 7 L-7.5 4.5 L-1.5 2Z" fill="#fff6b8"/>
+          <circle cx="7" cy="-4" r="4.8" fill="#fff"/><circle cx="-4" cy="11" r="2.4" fill="#fff"/>
+          <path d="M-16 -7 C-10 -20 10 -22 17 -9" fill="none" stroke="${IN}" stroke-width="5.5" stroke-linecap="round"/>
+          <path d="M15 -10 l6 -4" stroke="${IN}" stroke-width="3.5" stroke-linecap="round"/>
         </g>`;}).join('');
-    const eyeShut=`<g stroke="${IN}" stroke-width="4.5" stroke-linecap="round" fill="none"><path d="M60 116 q14 10 28 0"/><path d="M112 116 q14 10 28 0"/></g>`;
-    const brows=sad?`<g stroke="#c98a2a" stroke-width="4" stroke-linecap="round"><path d="M62 94 l20 -6"/><path d="M138 94 l-20 -6"/></g>`
-                   :`<g stroke="#c98a2a" stroke-width="4" stroke-linecap="round"><path d="M64 90 q10 -5 20 -2"/><path d="M136 90 q-10 -5 -20 -2"/></g>`;
-    const m0=sad?`<path d="M92 146 q8 -6 16 0" fill="none" stroke="${IN}" stroke-width="3.5" stroke-linecap="round"/>`
-             :`<path d="M90 141 q10 9 20 0" fill="none" stroke="${IN}" stroke-width="3.5" stroke-linecap="round"/>`;
-    const m1=`<path d="M91 139 q9 3 18 0 q-1 11 -9 11 q-8 0 -9 -11Z" fill="#c2364d" stroke="${IN}" stroke-width="2.5" stroke-linejoin="round"/><path d="M95 146 q5 -3 10 0 q-5 4 -10 0Z" fill="#ff8aa0"/>`;
-    const m2=`<path d="M88 137 q12 4 24 0 q-1 18 -12 18 q-11 0 -12 -18Z" fill="#c2364d" stroke="${IN}" stroke-width="2.5" stroke-linejoin="round"/><path d="M93 149 q7 -5 14 0 q-7 5 -14 0Z" fill="#ff8aa0"/><path d="M90 138 q10 3 20 0 l-1 3 q-9 2 -18 0Z" fill="#fff"/>`;
+    const eyeShut=`<g stroke="${IN}" stroke-width="5" stroke-linecap="round" fill="none"><path d="M59 116 q14 10 28 0"/><path d="M113 116 q14 10 28 0"/></g>`;
+    const brows=sad?`<g stroke="#c48220" stroke-width="4" stroke-linecap="round"><path d="M62 93 l20 -6"/><path d="M138 93 l-20 -6"/></g>`
+                   :`<g stroke="#c48220" stroke-width="4" stroke-linecap="round"><path d="M64 89 q10 -5 20 -2"/><path d="M136 89 q-10 -5 -20 -2"/></g>`;
+    const m0=sad?`<path d="M92 145 q8 -6 16 0" fill="none" stroke="${IN}" stroke-width="4" stroke-linecap="round"/>`
+             :`<path d="M89 140 q11 10 22 0" fill="none" stroke="${IN}" stroke-width="4" stroke-linecap="round"/>`;
+    const m1=`<path d="M90 138 q10 3 20 0 q-1 12 -10 12 q-9 0 -10 -12Z" fill="#c63854" stroke="${IN}" stroke-width="3" stroke-linejoin="round"/><path d="M94 146 q6 -3 12 0 q-6 4 -12 0Z" fill="#ff92a8"/>`;
+    const m2=`<path d="M86 135 q14 4 28 0 q-1 19 -14 19 q-13 0 -14 -19Z" fill="#c63854" stroke="${IN}" stroke-width="3" stroke-linejoin="round"/><path d="M92 148 q8 -5 16 0 q-8 5 -16 0Z" fill="#ff92a8"/><path d="M89 136 q11 3 22 0 l-1 3.5 q-10 2 -20 0Z" fill="#fff"/>`;
     return `<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
 <defs>
  <radialGradient id="${id}bg" cx="50%" cy="35%" r="72%"><stop offset="0" stop-color="#fffbe8"/><stop offset=".55" stop-color="#ffe7a6"/><stop offset="1" stop-color="#ffc96b"/></radialGradient>
  <radialGradient id="${id}skin" cx="45%" cy="40%" r="70%"><stop offset="0" stop-color="#fff1e6"/><stop offset="1" stop-color="#ffd7c2"/></radialGradient>
- <linearGradient id="${id}hair" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff0a8"/><stop offset=".45" stop-color="#ffd25a"/><stop offset="1" stop-color="#f0a92a"/></linearGradient>
- <radialGradient id="${id}iris" cx="50%" cy="75%" r="75%"><stop offset="0" stop-color="#9fe6ff"/><stop offset=".5" stop-color="#3f9bea"/><stop offset="1" stop-color="#2a4fb8"/></radialGradient>
- <radialGradient id="${id}halo" cx="50%" cy="50%" r="50%"><stop offset=".55" stop-color="#fff6b0" stop-opacity="0"/><stop offset=".8" stop-color="#ffe066" stop-opacity=".9"/><stop offset="1" stop-color="#ffe066" stop-opacity="0"/></radialGradient>
- <linearGradient id="${id}wing" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#d6e9ff"/></linearGradient>
+ <linearGradient id="${id}hair" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff0a8"/><stop offset=".45" stop-color="#ffd24d"/><stop offset="1" stop-color="#e89c22"/></linearGradient>
+ <radialGradient id="${id}iris" cx="50%" cy="75%" r="75%"><stop offset="0" stop-color="#7ae2ff"/><stop offset=".5" stop-color="#2e8ae6"/><stop offset="1" stop-color="#204aa8"/></radialGradient>
+ <radialGradient id="${id}halo" cx="50%" cy="50%" r="50%"><stop offset=".55" stop-color="#fff6b0" stop-opacity="0"/><stop offset=".8" stop-color="#ffe055" stop-opacity=".95"/><stop offset="1" stop-color="#ffe055" stop-opacity="0"/></radialGradient>
+ <linearGradient id="${id}wing" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#dceeff"/></linearGradient>
 </defs>
 <circle cx="100" cy="100" r="100" fill="url(#${id}bg)"/>
 <g opacity=".5" fill="#fff">${[0,1,2,3,4,5,6,7].map(i=>`<path d="M100 60 L${100+Math.cos(i*Math.PI/4)*140} ${60+Math.sin(i*Math.PI/4)*140} L${100+Math.cos(i*Math.PI/4+0.18)*140} ${60+Math.sin(i*Math.PI/4+0.18)*140}Z"/>`).join('')}</g>
-<g fill="#fff"><path d="M28 60 l2.5 7 l7 2.5 l-7 2.5 l-2.5 7 l-2.5 -7 l-7 -2.5 l7 -2.5Z"/><path d="M168 52 l2 5 l5 2 l-5 2 l-2 5 l-2 -5 l-5 -2 l5 -2Z"/><circle cx="160" cy="92" r="2.2"/><circle cx="36" cy="140" r="2"/></g>
-<!-- wings -->
-${[-1,1].map(s=>`<g transform="translate(100 0) scale(${s} 1) translate(-100 0)" stroke="#8aa6c8" stroke-width="2.5" stroke-linejoin="round" fill="url(#${id}wing)">
-  <path d="M60 168 C36 160 14 140 10 112 C20 116 26 114 30 108 C34 118 40 120 46 118 C46 128 52 132 58 130 C58 142 62 150 70 152Z"/>
-  <path d="M30 108 C34 120 42 128 52 132 M46 118 C48 132 56 142 66 146" fill="none" stroke="#b9cfe8"/></g>`).join('')}
-<!-- body / robe -->
-<path d="M54 200 C56 170 74 156 100 156 C126 156 144 170 146 200Z" fill="#fff" stroke="${IN}" stroke-width="3"/>
-<path d="M74 160 C84 172 116 172 126 160 L124 168 C114 178 86 178 76 168Z" fill="#ffd25a" stroke="#c98a2a" stroke-width="2"/>
-<path d="M100 172 l-14 -8 q-6 8 0 14Z M100 172 l14 -8 q6 8 0 14Z" fill="#7cc4ff" stroke="#3f7fc0" stroke-width="2" stroke-linejoin="round"/><circle cx="100" cy="172" r="4.5" fill="#ffe066" stroke="#c98a2a" stroke-width="2"/>
-<!-- back hair -->
-<path d="M46 112 C40 70 64 40 100 40 C136 40 160 70 154 112 C158 136 150 152 140 160 C142 140 140 126 132 116 L68 116 C60 126 58 140 60 160 C50 152 42 136 46 112Z" fill="url(#${id}hair)" stroke="${IN}" stroke-width="3.5" stroke-linejoin="round"/>
-<!-- face -->
-<path d="M100 60 C134 60 150 84 148 112 C146 140 126 158 100 158 C74 158 54 140 52 112 C50 84 66 60 100 60Z" fill="url(#${id}skin)" stroke="${IN}" stroke-width="3.5"/>
-<ellipse cx="66" cy="132" rx="11" ry="6.5" fill="#ff9fb0" opacity=".65"/><ellipse cx="134" cy="132" rx="11" ry="6.5" fill="#ff9fb0" opacity=".65"/>
-<!-- bangs -->
-<path d="M50 104 C48 66 72 44 100 44 C128 44 152 66 150 104 C144 92 138 84 130 80 C128 92 122 98 114 100 C116 90 114 82 108 76 C102 90 92 96 80 98 C84 90 84 84 82 78 C74 86 62 94 50 104Z" fill="url(#${id}hair)" stroke="${IN}" stroke-width="3.5" stroke-linejoin="round"/>
-<path d="M70 64 C80 56 94 54 104 56" stroke="#fff" stroke-width="4" stroke-linecap="round" opacity=".75" fill="none"/>
-<path d="M100 44 C96 30 104 20 114 22 C106 26 104 34 106 42" fill="url(#${id}hair)" stroke="${IN}" stroke-width="3" stroke-linejoin="round"/>
-<!-- side locks -->
-${[-1,1].map(s=>`<g transform="translate(100 0) scale(${s} 1) translate(-100 0)"><path d="M52 102 C46 124 48 146 58 160 C62 148 64 130 62 112Z" fill="url(#${id}hair)" stroke="${IN}" stroke-width="3" stroke-linejoin="round"/><circle cx="56" cy="114" r="5" fill="#7cc4ff" stroke="#3f7fc0" stroke-width="2"/></g>`).join('')}
+<!-- bouncy twin-tails -->
+${[-1,1].map(s=>`<g transform="translate(100 0) scale(${s} 1) translate(-100 0)">
+  <path d="M56 76 C30 56 12 76 16 112 C20 132 34 138 42 126 C38 110 42 96 52 90Z" fill="url(#${id}hair)" stroke="${IN}" stroke-width="3.5" stroke-linejoin="round"/>
+  <circle cx="52" cy="82" r="6" fill="#e69620" stroke="${IN}" stroke-width="2.5"/></g>`).join('')}
+<!-- comic feathered wings -->
+${[-1,1].map(s=>`<g transform="translate(100 0) scale(${s} 1) translate(-100 0)" stroke="#5c78a0" stroke-width="3" stroke-linejoin="round" fill="url(#${id}wing)">
+  <path d="M58 170 C30 162 10 142 8 116 C18 118 26 116 32 110 C34 122 42 124 48 122 C48 134 54 138 62 138 C60 150 64 156 70 160Z"/></g>`).join('')}
+<!-- white capelets with gold trim + blue bow -->
+<path d="M46 200 C50 168 70 156 100 156 C130 156 150 168 154 200Z" fill="#fff" stroke="${IN}" stroke-width="4"/>
+<path d="M50 186 C72 196 128 196 150 186" fill="none" stroke="#ffc83d" stroke-width="6"/>
+<path d="M74 158 C84 170 116 170 126 158 L124 166 C114 176 86 176 76 166Z" fill="#ffc83d" stroke="${IN}" stroke-width="2.5"/>
+<path d="M100 172 l-16 -9 q-7 9 0 16Z M100 172 l16 -9 q7 9 0 16Z" fill="#68bfff" stroke="${IN}" stroke-width="2.5" stroke-linejoin="round"/><circle cx="100" cy="172" r="5" fill="#449ce8" stroke="${IN}" stroke-width="2"/>
+<!-- head, face, bangs, ahoge -->
+<path d="M100 58 C134 58 150 82 148 112 C146 140 126 158 100 158 C74 158 54 140 52 112 C50 82 66 58 100 58Z" fill="url(#${id}skin)" stroke="${IN}" stroke-width="4"/>
+<ellipse cx="66" cy="131" rx="11" ry="6" fill="#ff94aa" opacity=".65"/><ellipse cx="134" cy="131" rx="11" ry="6" fill="#ff94aa" opacity=".65"/>
+<path d="M48 106 C46 66 70 42 100 42 C130 42 154 66 152 106 C146 92 140 84 132 80 C130 92 124 98 116 100 C118 89 115 80 109 75 C103 90 93 96 81 98 C85 90 85 83 82 77 C74 85 62 94 48 106Z" fill="url(#${id}hair)" stroke="${IN}" stroke-width="4" stroke-linejoin="round"/>
+<path d="M100 42 C96 28 105 18 115 21 C107 25 105 33 107 41" fill="url(#${id}hair)" stroke="${IN}" stroke-width="3.5" stroke-linejoin="round"/>
+${[-1,1].map(s=>`<g transform="translate(100 0) scale(${s} 1) translate(-100 0)"><path d="M52 100 C46 122 48 144 58 156 C62 144 64 128 62 110Z" fill="url(#${id}hair)" stroke="${IN}" stroke-width="3.5" stroke-linejoin="round"/></g>`).join('')}
 <!-- halo -->
-<ellipse cx="100" cy="28" rx="44" ry="16" fill="url(#${id}halo)"/>
-<ellipse cx="100" cy="28" rx="32" ry="9" fill="none" stroke="#c98a00" stroke-width="9"/><ellipse cx="100" cy="28" rx="32" ry="9" fill="none" stroke="#ffe066" stroke-width="5.5"/><path d="M78 23 q10 -4 22 -4" stroke="#fffbd6" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+<ellipse cx="100" cy="27" rx="44" ry="15" fill="url(#${id}halo)"/>
+<ellipse cx="100" cy="27" rx="31" ry="8.5" fill="none" stroke="${IN}" stroke-width="9.5"/><ellipse cx="100" cy="27" rx="31" ry="8.5" fill="none" stroke="#ffe055" stroke-width="5.5"/>
 ${brows}
 <g class="pe">${eyeOpen}</g><g class="pc" style="display:none">${eyeShut}</g>
 <g class="m0">${m0}</g><g class="m1" style="display:none">${m1}</g><g class="m2" style="display:none">${m2}</g>
@@ -1529,7 +1621,7 @@ const HOLY=(()=>{
   // charge motes converging on the angel's wand
   const motes=[];for(let i=0;i<26;i++){const m=spr(i%3?0xfff1a0:0xffffff,0.05);motes.push(m);}
   const st={on:false,charge:0,t:0,power:1,a:new V3(),b:new V3()};
-  function ends(){const a=angel.root.position.clone().add(new V3(0.06,0.3,0.05).applyQuaternion(camera.quaternion)),b=devil.root.position.clone().add(new V3(0,0.16,0.02).applyQuaternion(camera.quaternion));st.a.copy(a);st.b.copy(b);}
+  function ends(){let a;if(angel.starTip){angel.root.updateMatrixWorld(true);a=angel.starTip.getWorldPosition(new V3());}else{a=angel.root.position.clone().add(new V3(0.06,0.3,0.05).applyQuaternion(camera.quaternion));}const b=devil.root.position.clone().add(new V3(0,0.16,0.02).applyQuaternion(camera.quaternion));st.a.copy(a);st.b.copy(b);}
   /* ---- ash burst ---- */
   const N=520,pos=new Float32Array(N*3),col=new Float32Array(N*3),vel=new Float32Array(N*3),life=new Float32Array(N);
   const ashTex=canvasTex(32,32,(g)=>{g.fillStyle='#fff';g.beginPath();g.moveTo(16,2);g.lineTo(28,12);g.lineTo(22,30);g.lineTo(6,26);g.lineTo(3,10);g.closePath();g.fill();});
@@ -1545,7 +1637,7 @@ const HOLY=(()=>{
   // charcoal look for the devil just before it bursts
   const charMat=new THREE.MeshBasicMaterial({color:0x2a2228});const saved=new Map();
   function charDevil(on){
-    if(on){devil.root.traverse(o=>{if(o.isMesh&&!saved.has(o)&&!(o.material&&o.material.side===THREE.BackSide)){saved.set(o,o.material);o.material=charMat;}});}
+    if(on){devil.root.traverse(o=>{if(o.isMesh&&!saved.has(o)&&!(o.material&&(o.material.side===THREE.BackSide||o.material.transparent))){saved.set(o,o.material);o.material=charMat;}});}
     else{saved.forEach((m,o)=>o.material=m);saved.clear();}}
   function burst(){const c=devil.root.position.clone().add(new V3(0,0.12,0).applyQuaternion(camera.quaternion));bs.c.copy(c);bs.on=true;bs.t=0;
     const q=camera.quaternion;
@@ -2264,6 +2356,10 @@ async function bootVRM(){const go=$('#go'),lb=$('#lbar'),bar=lb.querySelector('i
   const upd=msg=>{const f=ids.reduce((a,id)=>a+(prog[id]||0),0)/ids.length*0.55+parsed/ids.length*0.4+(GAME.voiceOK?0.05:0);bar.style.width=Math.round(f*100)+'%';lab.textContent=`${msg}… ${Math.round(f*100)}%`;};
   try{const vp=loadVoice().then(()=>upd('載入角色中'));try{await Promise.race([document.fonts.ready,new Promise(r=>setTimeout(r,2500))]);}catch(e){}
     await Promise.all(ids.map(id=>loadBuf(id,f=>{prog[id]=f;upd('下載角色中');}).then(()=>{prog[id]=1;upd('下載角色中');}).catch(()=>{prog[id]=1;})));
+    try{const [ab,db]=await Promise.all([fetchBuf('vrm/angel.txt'),fetchBuf('vrm/devil.txt')]);
+      const parseGLB=b=>new Promise((ok,ng)=>new GLTFLoader().parse(b.slice(0),'',ok,ng));
+      const [ag,dg]=await Promise.all([parseGLB(ab),parseGLB(db)]);
+      upgradeMascot(angel,ag.scene,'angel');upgradeMascot(devil,dg.scene,'devil');}catch(e){console.error('Mascot GLB',e);}
     for(const id of ids){try{await getVRMChar(id);}catch(e){console.warn('VRM',id,e);}parsed++;upd('準備角色中');await new Promise(r=>setTimeout(r,0));}
     GAME.vrmOK=!!(VCH.me_b&&VCH.me_g);if(GAME.vrmOK){setLook();document.querySelectorAll('#title .row')[1].classList.add('hide');
       ['b','g'].forEach(g=>{const t=thumbFor('me_'+g);if(t){const e=$('#ph_'+g);e.style.backgroundImage=`url(${t})`;e.textContent='';}});}
