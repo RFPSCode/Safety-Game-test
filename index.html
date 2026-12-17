@@ -1099,6 +1099,9 @@ function makeVRMChar(vrm,height=1.42,opts={}){
   vrm.scene.updateMatrixWorld(true);const bb=new THREE.Box3().setFromObject(vrm.scene);const sc=height/(bb.max.y-bb.min.y);c.sc=sc;vrm.scene.scale.setScalar(sc);vrm.scene.position.y=-bb.min.y*sc;
   vrm.scene.updateMatrixWorld(true);
   const H=vrm.humanoid;c.B={};VB.forEach(n=>{const b=H.getNormalizedBoneNode(n);if(b)c.B[n]=b;});
+  let clothMesh=null,clothIdx=null;
+  vrm.scene.traverse(o=>{if(o.isMesh&&o.morphTargetDictionary&&o.morphTargetInfluences){const d=o.morphTargetDictionary;if('L_LegFwd'in d&&'R_LegFwd'in d&&'BothSit'in d){clothMesh=o;clothIdx=[d.L_LegFwd,d.R_LegFwd,d.BothSit];}}});
+  c.clothMesh=clothMesh;c.clothIdx=clothIdx;
   const wp=n=>{const v=new V3();c.B[n].getWorldPosition(v);return v.y;};
   c.hipsY=wp('hips');c.headY=wp('head')+0.12;
   if(vrm.lookAt){vrm.lookAt.target=camera;vrm.lookAt.autoUpdate=true;}
@@ -1119,7 +1122,7 @@ function makeVRMChar(vrm,height=1.42,opts={}){
   if(opts.shorts){const col=opts.shorts;['left','right'].forEach(sd=>{const u=c.B[sd+'UpperLeg'],l=c.B[sd+'LowerLeg'];const L=Math.abs(l.position.y)||0.3;
       add(u,cyl(L*0.235,L*0.2,L*0.62,14),col,[0,-L*0.27,0],[0,0,0],1,{ol:false});});
     const hp=c.B.hips,L=Math.abs(c.B.leftLowerLeg.position.y)||0.3;add(hp,sph(L*0.36,16,12),col,[0,-L*0.02,0],[0,0,0],[1.12,0.8,0.95],{ol:false});}
-  const E=new THREE.Euler(),Q=new THREE.Quaternion(),Q2=new THREE.Quaternion(),XA=new V3(1,0,0),_lp=new V3(),_np=new V3();
+  const E=new THREE.Euler(),Q=new THREE.Quaternion(),Q2=new THREE.Quaternion(),XA=new V3(1,0,0),_lp=new V3(),_np=new V3(),_cv=new V3();
   if(vrm.springBoneManager)vrm.springBoneManager.joints.forEach(j=>{
     j.settings.dragForce=Math.max(j.settings.dragForce||0,0.48);
     j.settings.hitRadius=Math.max(j.settings.hitRadius||0,0.012);
@@ -1177,6 +1180,11 @@ function makeVRMChar(vrm,height=1.42,opts={}){
     if(c.mood==='joy'&&P==='idle')bob+=Math.abs(Math.sin(t*6))*0.05;
     const k=c.snap?1:1-Math.exp(-dt*14);
     for(const n in c.B){const e=T[n]||[0,0,0];E.set(e[0],e[1],e[2],'XYZ');Q.setFromEuler(E);if(e[3])Q.multiply(Q2.setFromAxisAngle(XA,e[3]));if(c.snap)c.B[n].quaternion.copy(Q);else c.B[n].quaternion.slerp(Q,k);}
+    if(c.clothMesh&&c.B.leftUpperLeg&&c.B.rightUpperLeg){
+      _cv.set(0,-1,0).applyQuaternion(c.B.leftUpperLeg.quaternion);const lf=clamp(Math.atan2(_cv.z,-_cv.y)/1.42,0,1);
+      _cv.set(0,-1,0).applyQuaternion(c.B.rightUpperLeg.quaternion);const rf=clamp(Math.atan2(_cv.z,-_cv.y)/1.42,0,1);
+      const inf=c.clothMesh.morphTargetInfluences,ci=c.clothIdx;inf[ci[0]]=lf;inf[ci[1]]=rf;inf[ci[2]]=lf*rf;
+    }
     if(vrm.lookAt){vrm.lookAt.target=c.lookAtTarget||camera;}
     c.tears.forEach((tr,i)=>{tr.visible=c.mood==='hurt';if(tr.visible){const ph=(t*0.9+i*0.5)%1;tr.position.y=eye-0.012-ph*0.06;tr.scale.setScalar(1-ph*0.4);}});
     const em=vrm.expressionManager;if(em){const w={happy:0,sad:0,angry:0,surprised:0,relaxed:0,aa:0,ih:0,ou:0,ee:0,oh:0,blink:0};
