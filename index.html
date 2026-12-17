@@ -717,11 +717,16 @@ function makeAngel(){
 function upgradeMascot(target,gltfScene,kind){
   const isA=kind==='angel';
   const olColor=isA?0x3e2216:0x220e30;
-  const ol=new THREE.MeshBasicMaterial({color:olColor,side:THREE.BackSide});
-  ol.onBeforeCompile=sh=>{sh.vertexShader=sh.vertexShader.replace('#include <begin_vertex>','vec3 transformed = position + normal * 0.0140;');};
-  ol.customProgramCacheKey=()=>'olMascot_'+kind;
+  const makeOl=thick=>{
+    const m=new THREE.MeshBasicMaterial({color:olColor,side:THREE.BackSide});
+    m.onBeforeCompile=sh=>{sh.vertexShader=sh.vertexShader.replace('#include <begin_vertex>',`vec3 transformed = position + normal * ${thick.toFixed(4)};`);};
+    m.customProgramCacheKey=()=>'olMascot_'+kind+'_'+thick;
+    return m;
+  };
+  const ol=makeOl(isA?0.0085:0.0140),olFine=makeOl(0.0045);
   const nd={},meshes=[];
   const DS_RE=/^(Dress|Capelet|Cloak|CloakHemTrim|DressGoldHem|CapeletGold|Hood)/;
+  const FINE_OL_RE=/^(HairBang_|Ahoge|CapeletGoldTrim|CollarGold|DressGoldHem|Bow|Wand|Halo|Arm_.*_(F|Thumb|Cuff)|Leg_.*_Cuff|Wing_.*_[PC]|TwinTail_.*_Tie)/;
   const NO_OL_RE=/^(Nose|BowKnot|NeckScarf|WandPommel|TriPommel)$/;
   gltfScene.traverse(o=>{if(o.name)nd[o.name]=o;if(o.isMesh)meshes.push(o);});
   for(const o of meshes){
@@ -732,7 +737,7 @@ function upgradeMascot(target,gltfScene,kind){
     }else if(o.name==='Halo'||o.name==='WandStar'){
       o.material=toon('#ffe055',{unlit:true,glow:true});
       o.castShadow=false;
-      o.add(new THREE.Mesh(o.geometry,ol));
+      o.add(new THREE.Mesh(o.geometry,isA?olFine:ol));
     }else{
       const hasVC=!!(o.geometry&&o.geometry.attributes&&o.geometry.attributes.color);
       const col=hasVC?0xffffff:(mat&&mat.color?mat.color.getHex():0xffffff);
@@ -743,13 +748,13 @@ function upgradeMascot(target,gltfScene,kind){
       tm.onBeforeCompile=sh=>{sh.fragmentShader=sh.fragmentShader.replace('#include <dithering_fragment>','#include <dithering_fragment>\n{float rim=pow(1.0-clamp(dot(normalize(vViewPosition),normal),0.0,1.0),2.6);gl_FragColor.rgb+=rim*0.30*vec3(1.0,0.96,0.9);}');};
       tm.customProgramCacheKey=()=>'toonRim_v3';
       o.material=tm;o.castShadow=true;
-      if(!NO_OL_RE.test(o.name))o.add(new THREE.Mesh(o.geometry,ol));
+      if(!NO_OL_RE.test(o.name))o.add(new THREE.Mesh(o.geometry,(isA&&FINE_OL_RE.test(o.name))?olFine:ol));
     }
   }
   while(target.root.children.length)target.root.remove(target.root.children[0]);
   const body=new THREE.Group();target.root.add(body);body.add(gltfScene);target.body=body;
   target.head=nd.Head||body;target.starTip=nd.StarTip||null;target.halo=nd.Halo||null;
-  target.headY=isA?0.84:0.48;
+  target.headY=isA?0.80:0.48;
   target.pose='idle';target.mood=isA?'joy':'';target.talk=false;
   const eyesOpen=nd.EyesOpen,eyesBlink=nd.EyesBlink,eyesHappy=nd.EyesHappy,eyesSad=nd.EyesSad,eyesHurt=nd.EyesHurt;
   const mouths=[nd.Mouth0,nd.Mouth1,nd.Mouth2],mSad=nd.MouthSad,mHurt=nd.MouthHurt;
@@ -785,8 +790,8 @@ function upgradeMascot(target,gltfScene,kind){
       if(nd.Arm_L)nd.Arm_L.rotation.z=0.12+Math.sin(t*2.1)*0.06;
       if(nd.Arm_R){const rx=point?-1.05:(-0.15+Math.sin(t*2.1)*0.05),rz=point?-0.35:-0.12;nd.Arm_R.rotation.x+=(rx-nd.Arm_R.rotation.x)*Math.min(1,dt*10);nd.Arm_R.rotation.z+=(rz-nd.Arm_R.rotation.z)*Math.min(1,dt*10);}
       sparks.forEach((s,i)=>{const a=t*1.2+i*PI/4;s.position.set(Math.cos(a)*0.48,0.55+Math.sin(t*2+i)*0.28,Math.sin(a)*0.3);s.rotation.z=t*2;});
-      const joy=target.mood==='joy',bl=(t%4)<0.11;
-      setEye(hurt&&eyesSad?eyesSad:(bl&&eyesBlink?eyesBlink:(joy&&eyesHappy?eyesHappy:eyesOpen)));
+      const cheer=target.pose==='cheer'||/^(bravo|happy):/.test(GAME.state||''),bl=(t%4)<0.11;
+      setEye(hurt&&eyesSad?eyesSad:(bl&&eyesBlink?eyesBlink:(cheer&&eyesHappy?eyesHappy:eyesOpen)));
     }else{
       body.position.y=Math.sin(t*2.4)*0.04;body.rotation.z=Math.sin(t*1.7)*0.06;
       if(nd.Wing_L)nd.Wing_L.rotation.y=-(0.32+Math.sin(t*9)*0.38);
