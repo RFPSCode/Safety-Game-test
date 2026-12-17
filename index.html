@@ -1758,7 +1758,7 @@ const FX={
   angelOut(){if(angel.root.visible){angel.out=true;}},
   async drive(text,i=0){SFX.drive();rig.shake=Math.max(rig.shake,0.15);$('#vig').classList.add('devil');const f=$('#flash');flash('rgba(120,20,90,.55)',700);devil.zoom=1;
     cmWhisper(i);
-    await say('drive',text);devil.zoom=0;cmHide();},
+    await say('drive',text);devil.zoom=0;cmHide();$('#sub').classList.add('hide');},
   async repel(){const [ax,ay]=fxScreen(angel.root);$('#vig').classList.remove('devil');
     // 1) the angel gathers light on her wand
     angel.setMood('');angel.pose='point';HOLY.charge();SFX.charge();fxRays(ax,ay-innerHeight*0.06,1.2);flash('rgba(255,248,208,.5)',500);await wait(0.85);
@@ -1820,7 +1820,7 @@ function simTumble(c,o){
   const tgtYaw=o.yaw??c.root.rotation.y,yaw0=c.root.rotation.y;
   const tgtPitch=o.pitch??1.48,pitch0=c.comPitch||0;
   const tgtRoll=o.roll??0,roll0=c.comRoll||0;
-  c.physMode=true;let lastT=0,hitIdx=0;const hits=o.hits||[];
+  c.physMode=true;let lastT=0,hitIdx=0,impDone=false;const hits=o.hits||[];
   return tween(dur,q=>{
     const t=q*dur,dt=Math.max(0,t-lastT);lastT=t;
     const sub=Math.max(1,Math.ceil(dt/0.01)),hdt=dt/sub;
@@ -1829,14 +1829,15 @@ function simTumble(c,o){
       if(o.bounds){p.x=clamp(p.x,o.bounds.x0,o.bounds.x1);p.z=clamp(p.z,o.bounds.z0,o.bounds.z1);}
       const fy=o.floor?o.floor(p.x,p.z):0;
       if(p.y<=fy){p.y=fy;
-        if(v.y<-0.75){v.y=-v.y*e;v.x*=0.68;v.z*=0.68;if(hitIdx<hits.length)hits[hitIdx++]();}
+        if(v.y<-0.5){v.y=-v.y*e;v.x*=0.68;v.z*=0.68;if(hitIdx<hits.length){if(hitIdx===0)impDone=true;hits[hitIdx++]();}}
         else{v.y=0;const damp=Math.exp(-hdt*mu);v.x*=damp;v.z*=damp;}}
     }
+    if(o.impactAt!=null&&!impDone&&q>=o.impactAt&&hitIdx<hits.length){impDone=true;hits[hitIdx++]();}
     c.root.position.copy(p);c.root.rotation.y=lerp(yaw0,tgtYaw,easeO(Math.min(1,q*2.2)));
     c.comPitch=lerp(pitch0,tgtPitch,o.pitchEase?o.pitchEase(q):easeO(q));
     c.comRoll=lerp(roll0,tgtRoll,easeO(q));
     if(o.onStep)o.onStep(q,p);
-  }).then(()=>{if(!o.keepPhys)c.physMode=false;});
+  }).then(()=>{if(!impDone&&hitIdx<hits.length){impDone=true;hits[hitIdx++]();}if(!o.keepPhys)c.physMode=false;});
 }
 function faceTo(c,x,z){c.root.rotation.y=Math.atan2(x-c.root.position.x,z-c.root.position.z);}
 function handTo(x,y,z,show=true){hand.visible=show;hand.userData.pos.set(x,y,z);}
@@ -2042,7 +2043,7 @@ const DIR={
     approach:(S,v)=>({pose:v==='trip'?'kick':'reach',stage:stageNear(S.mei,v==='hug'?0.42:0.6),
       ps:[{slot:'A',shot:SH.two(S.me,S.mei,{d:2.5,side:-1,y:0.75,ly:0.75,fov:46}),fx:'speed',tag:v==='base'?'抓住衣服往後拉':'危險動作！',sfx:'唰！'},
           {slot:'B',shot:v==='trip'?SH.touch(S.me,'rightFoot',S.mei,'leftFoot',{d:0.9,side:-1,y:0.15,fov:42}):SH.touch(S.me,'rightHand',S.mei,'chest',{d:0.8,side:-1,y:0.12,fov:40}),tag:v==='trip'?'伸腳去絆':v==='hug'?'整個人撲上去':'手抓住衣服'}],burst:{t:v==='trip'?'絆！':v==='hug'?'撲！':'抓！',icon:v==='trip'?'🦶':'✊'}}),
-    impact:S=>({ps:[{slot:'A',shot:SH.two(S.me,S.mei,{d:2.3,side:-1,y:0.3,ly:0.4,along:-0.4,fov:48}),fx:'impact',tag:'往前撲倒！'},{slot:'B',shot:SH.face(S.mei,0.3),fx:'impact',tag:'學妹小美'},{slot:'C',shot:SH.face(S.me,-0.24),fx:'shock',em:'！！'}]}),
+    impact:S=>({ps:[{slot:'A',shot:SH.two(S.me,S.mei,{d:2.3,side:-1,y:0.3,ly:0.4,along:0.35,fov:48}),fx:'impact',tag:'往前撲倒！'},{slot:'B',shot:SH.face(S.mei,0.3),fx:'impact',tag:'學妹小美'},{slot:'C',shot:SH.face(S.me,-0.24),fx:'shock',em:'！！'}]}),
     safe:S=>({pose:'walk',stage:stageNear(S.mei,0.62),ps:[{slot:'A',shot:SH.two(S.me,S.mei,{d:2.5,side:-1,y:0.8,ly:0.75,fov:46}),fx:'glow',tag:'放慢腳步'},{slot:'B',shot:SH.touch(S.me,'rightHand',S.mei,'chest',{d:0.8,side:-1,y:0.3,w:0.7,fov:40}),fx:'glow',tag:'輕拍肩膀'}]}),
   },
 };
@@ -2081,9 +2082,11 @@ CASES.corridor={id:'corridor',cmDanger:{pose:'run',t:'危險！',icon:'⚠️',t
     if(v==='yell')toast('「讓開！讓開！」',1600);
     await par(moveFP(new V3(x,1.28,-15.4),v==='jog'?1.6:1.0,'run',new V3(x,1.18,-26)),wait(0.25).then(()=>{SFX.door();return walkTo(yu,new V3(ex,0,-16.1),0.7,'walk',{keep:true});}));
     impact();FX.devilOut();yu.setMood('hurt');yu.pose='trip';
-    await par(simTumble(yu,{dur:0.55,vel:new V3(ex<x?-0.85:0.65,0.85,-3.2),floor:()=>0,bounds:{x0:-1.42,x1:1.42,z0:-18.4,z1:-14.2},yaw:PI-0.45,pitch:-0.42,friction:6.0}),
+    await par(simTumble(yu,{dur:0.55,vel:new V3(ex<x?-0.85:0.65,0.85,-3.2),floor:()=>0,bounds:{x0:-1.42,x1:1.42,z0:-18.4,z1:-14.2},yaw:PI-0.45,pitch:-0.24,friction:6.0}),
       tween(0.55,k=>{rig.pos.y=lerp(1.28,0.52,easeO(k));rig.roll=0.5*easeO(k);rig.look.set(x+0.8*k,lerp(1.18,0.22,k),-15.9-8*(1-k));}));
-    yu.pose='hurtSit';yu.comPitch=0;yu.comRoll=0;yu.physMode=false;yu.root.rotation.set(0,PI-0.5,0);await wait(0.85);await fade(1,350);
+    yu.pose='hurtSit';yu.comRoll=0;yu.physMode=false;yu.root.rotation.set(0,PI-0.5,0);
+    {const p0=yu.comPitch;await tween(0.22,k=>{yu.comPitch=lerp(p0,0,easeO(k));});}
+    await wait(0.65);await fade(1,350);
     S.me.root.visible=true;S.me.root.position.set(x+0.3,0,-14.6);S.me.root.rotation.set(0,PI-0.3,0);S.me.pose='sit';S.me.setMood('sad');
     S.tea.root.visible=true;S.tea.root.position.set(-2.6,0,-16.0);camCut(new V3(1.05,1.22,-18.6),new V3(-0.35,0.72,-16.1));await fade(0,350);
     await walkTo(S.tea,new V3(-1.2,0,-16.05),0.6,'walk');await walkTo(S.tea,new V3(ex+0.3,0,-16.2),0.5,'walk');faceTo(S.tea,ex-0.3,-16.9);
@@ -2134,9 +2137,10 @@ CASES.stairs={id:'stairs',cmDanger:{pose:'reach',t:'抓！',icon:'✋',tag:'伸�
     else if(v==='push'){await moveFP(new V3(0.8,stairA_Y_smooth(-1.35)+1.12,-1.35),0.28,'run',new V3(0.8,p0.y+0.85,p0.z));handTo(0.12,-0.12,-0.58);await tween(0.25,q=>{rig.look.y=lerp(p0.y+0.85,p0.y+1.05,q);});handTo(0.12,-0.08,-0.85);await wait(0.1);}
     else{await moveFP(new V3(0.8,stairA_Y_smooth(-1.25)+1.06,-1.25),0.3,'run',new V3(0.8,p0.y+0.35,p0.z));handTo(0.1,-0.38,-0.6);await tween(0.3,q=>{rig.look.set(0.8,lerp(p0.y+0.35,p0.y+0.1,q),lerp(p0.z-0.4,p0.z,q));rig.pos.y=lerp(stairA_Y_smooth(-1.25)+1.06,stairA_Y_smooth(-1.25)+0.82,q);});handTo(0.1,-0.4,-0.78);await wait(0.1);}
     k.pose='trip';k.setMood('hurt');SFX.thud();rig.shake=0.25;FX.devilOut();
-    await par(simTumble(k,{dur:1.05,vel:new V3(-0.22,v==='push'?0.4:0.65,v==='push'?-2.35:-1.95),floor:(x,z)=>z>-3?stairA_Y_smooth(z):1.8,bounds:{x0:0.35,x1:1.35,z0:-3.85,z1:-1.8},yaw:PI-0.15,pitch:1.45,roll:-0.12,restitution:0.18,friction:5.5,hits:[()=>impact(),()=>SFX.thud(),()=>impact()]}),
+    await par(simTumble(k,{dur:1.05,vel:new V3(-0.22,v==='push'?0.4:0.65,v==='push'?-2.35:-1.95),floor:(x,z)=>z>-3?stairA_Y_smooth(z):1.8,bounds:{x0:0.35,x1:1.35,z0:-3.85,z1:-1.8},yaw:PI-0.15,pitch:1.45,roll:-0.12,restitution:0.18,friction:5.5,keepPhys:true,hits:[()=>impact(),()=>SFX.thud(),()=>impact()]}),
       v==='jump'?tween(0.9,q=>{rig.pos.y=lerp(stairA_Y_smooth(-1.45)+1.02,stairA_Y_smooth(-1.45)+0.42,easeO(q));rig.roll=0.5*easeO(q);}):tween(0.9,q=>{rig.look.set(0.7,lerp(p0.y+0.2,2.05,q),lerp(p0.z,-3.6,q));}));
-    SFX.crack();k.pose='lie';k.comPitch=0;k.comRoll=0;k.physMode=false;hand.visible=false;await wait(0.8);await fade(1,350);
+    SFX.crack();k.pose='lie';k.comPitch=1.45;k.comRoll=-0.12;k.physMode=true;hand.visible=false;await wait(0.8);await fade(1,350);
+    k.comPitch=0;k.comRoll=0;k.physMode=false;
     k.root.rotation.set(0,0,0);k.root.position.set(0.85,1.8,-3.7);k.pose='hurtLeg';faceTo(k,-1.35,-3.5);k.root.rotation.y-=0.85;
     S.me.root.visible=false;S.me.root.position.set(0.8,stairA_Y_smooth(-0.2),-0.2);S.me.root.rotation.set(0,PI,0);S.me.pose='idle';S.me.setMood('sad');
     S.tea.root.visible=true;S.tea.root.position.set(-0.85,stairB_Y_smooth(-0.6),-0.6);
@@ -2186,11 +2190,12 @@ CASES.plaza={id:'plaza',cmDanger:{pose:'reach',t:'抓！',icon:'✊',tag:'抓住
     else if(v==='trip'){await par(runP,moveFP(new V3(0.85,1.28,10.05),0.55,'run',new V3(-8,0.6,9)));}
     else{handTo(0.1,-0.2,-0.6);await par(runP,moveFP(new V3(0.88,1.28,9.92),0.55,'run',new V3(-8,0.75,9)));handTo(0.12,-0.16,-0.38);await wait(0.14);}
     FX.devilOut();m.pose='trip';m.setMood('hurt');
-    await par(simTumble(m,{dur:0.62,vel:new V3(v==='trip'?-2.6:-2.2,v==='trip'?0.95:0.6,-0.3),floor:()=>0,pitch:1.48,friction:7.0,hits:[()=>impact()]}),
+    await par(simTumble(m,{dur:0.62,vel:new V3(v==='trip'?-2.6:-2.2,v==='trip'?0.95:0.6,-0.3),floor:()=>0,pitch:1.48,friction:7.0,impactAt:0.45,keepPhys:true,hits:[()=>impact()]}),
       v==='hug'?tween(0.6,k=>{rig.pos.set(lerp(0.75,0.18,k),lerp(1.12,0.45,easeO(k)),9.88);rig.roll=0.58*easeO(k);rig.look.set(-6,lerp(0.6,0.08,k),9);}):wait(0.35));
-    SFX.crack();m.pose='lie';m.comPitch=0;m.comRoll=0;m.physMode=false;hand.visible=false;
-    {const l0=rig.look.clone(),lt=new V3(rig.look.x,1.05,rig.look.z);await tween(1.2,k=>rig.look.lerpVectors(l0,lt,k),easeIO);}
+    SFX.crack();m.pose='lie';m.comPitch=1.48;m.comRoll=0;m.physMode=true;hand.visible=false;
+    {const l0=rig.look.clone(),lt=new V3(m.root.position.x,0.25,m.root.position.z);await tween(0.85,k=>rig.look.lerpVectors(l0,lt,k),easeIO);}
     await fade(1,350);
+    m.comPitch=0;m.comRoll=0;m.physMode=false;
     m.root.rotation.set(0,0.75,0);m.root.position.set(-0.9,0,9.4);m.pose='hurtMouth';
     S.me.root.visible=true;S.me.root.position.set(1.0,0,9.95);S.me.root.rotation.set(0,-PI/2,0);S.me.pose=v==='hug'?'sit':'idle';S.me.setMood('sad');
     S.tea.root.visible=true;S.tea.root.position.set(-6,0,12.6);camCut(new V3(0.35,1.38,12.6),new V3(-0.45,0.72,9.65));await fade(0,350);
